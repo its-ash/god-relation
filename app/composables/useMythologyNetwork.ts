@@ -3,41 +3,32 @@ import { Network } from 'vis-network'
 import type { Options, Node as VisNode, Edge as VisEdge } from 'vis-network'
 import { mythologyGraph } from '~/data/mythology'
 import { categoryStyles } from '~/data/categoryStyles'
-import type { DeityNode, DeityEdge } from '~/types/graph'
+import type { DeityCategory, DeityEdge, DeityNode, LabelScript, RelationGroup } from '~/types/graph'
+import type { ResolvedColorScheme } from '~/composables/useColorScheme'
+import { graphThemes } from '~/data/graphThemes'
 import type { GraphTheme } from '~/data/graphThemes'
-import { graphTheme } from '~/data/graphThemes'
-import { MOTHER_COLOR, FATHER_COLOR, SISTER_COLOR, BROTHER_COLOR, WIFE_COLOR } from '~/data/relationLineStyles'
+import { RELATION_GROUP_ORDER, relationLineStyles } from '~/data/relationLineStyles'
 
-// Female parent nodes whose `parent_of` edges don't already say "mother of" in the label
-// (e.g. Adishakti's emanation edges) but are nonetheless the maternal/feminine source.
 const FEMALE_PARENT_IDS = new Set(['adishakti'])
+const COSMIC_TYPES = new Set(['avatar_of', 'form_of', 'emanates_from', 'incarnation_of'])
 
-function parentEdgeColor(e: DeityEdge, nodesById: Map<string, DeityNode>): string | undefined {
-  if (e.type !== 'parent_of') return undefined
-  const label = e.label.toLowerCase()
-  if (label.includes('mother')) return MOTHER_COLOR
-  if (label.includes('father')) return FATHER_COLOR
-  const parent = nodesById.get(e.from)
-  if (parent?.category === 'devi' || FEMALE_PARENT_IDS.has(e.from)) return MOTHER_COLOR
-  return FATHER_COLOR
+export function edgeRelationGroup(e: DeityEdge, nodesById: Map<string, DeityNode>): RelationGroup {
+  if (e.type === 'consort_of') return 'consort'
+  if (COSMIC_TYPES.has(e.type)) return 'cosmic'
+  if (e.type === 'parent_of') {
+    const label = e.label.toLowerCase()
+    if (label.includes('mother')) return 'mother'
+    if (label.includes('father')) return 'father'
+    const parent = nodesById.get(e.from)
+    return parent?.category === 'devi' || FEMALE_PARENT_IDS.has(e.from) ? 'mother' : 'father'
+  }
+  if (e.type === 'sibling_of') {
+    const label = e.label.toLowerCase()
+    if (label.includes('sister')) return 'sister'
+    return 'brother'
+  }
+  return 'cosmic'
 }
-
-const FALLBACK_EDGE_COLOR = '#8a8a8a'
-
-function siblingEdgeColor(e: DeityEdge): string | undefined {
-  if (e.type !== 'sibling_of') return undefined
-  const label = e.label.toLowerCase()
-  if (label.includes('sister')) return SISTER_COLOR
-  if (label.includes('brother')) return BROTHER_COLOR
-  return FALLBACK_EDGE_COLOR
-}
-
-function edgeColor(e: DeityEdge, nodesById: Map<string, DeityNode>): string {
-  if (e.type === 'consort_of') return WIFE_COLOR
-  return parentEdgeColor(e, nodesById) ?? siblingEdgeColor(e) ?? FALLBACK_EDGE_COLOR
-}
-
-const DIM_ALPHA = 0.08
 
 function hexToRgba(hex: string, alpha: number): string {
   const h = hex.replace('#', '')
@@ -50,56 +41,21 @@ function hexToRgba(hex: string, alpha: number): string {
 function colorToRgba(color: string, alpha: number): string {
   if (color.startsWith('#')) return hexToRgba(color, alpha)
   const rgbaMatch = color.match(/rgba?\(([^)]+)\)/)
-  if (rgbaMatch) {
+  if (rgbaMatch?.[1]) {
     const parts = rgbaMatch[1].split(',').map(p => p.trim())
     return `rgba(${parts[0]},${parts[1]},${parts[2]},${alpha})`
   }
   return color
 }
 
-function toVisNode(n: DeityNode, theme: GraphTheme): VisNode {
-  const style = categoryStyles[n.category]
-  return {
-    id: n.id,
-    label: n.sanskrit ?? n.name,
-    shape: 'circle',
-    font: { color: '#0a0a0a', size: 22, face: '300 Geist, Noto Sans Devanagari, sans-serif', strokeWidth: 0, multi: false },
-    borderWidth: 2,
-    color: { background: style.color, border: style.border, highlight: { background: style.border, border: theme.selectedBorder }, hover: { background: style.border, border: theme.selectedBorder } },
-    margin: { top: 14, right: 14, bottom: 14, left: 14 },
-    group: n.category
-  }
+function formatNodeLabel(n: DeityNode, script: LabelScript): string {
+  if (script === 'english') return n.name
+  if (script === 'both') return n.sanskrit ? `${n.sanskrit}\n${n.name}` : n.name
+  return n.sanskrit ?? n.name
 }
 
-function toVisEdge(e: DeityEdge, nodesById: Map<string, DeityNode>, theme: GraphTheme): VisEdge {
-  const color = edgeColor(e, nodesById)
-  return {
-    id: e.id,
-    from: e.from,
-    to: e.to,
-    label: e.label,
-    arrows: { to: { enabled: true, scaleFactor: 0.5 } },
-    color: { color, highlight: '#f2b544', hover: color },
-    font: { color: theme.edgeFont, size: 10, strokeWidth: 0, align: 'top' },
-    smooth: { enabled: true, type: 'continuous', roundness: 0.4 },
-    width: 1.5
-  }
-}
-
-function buildOptions(theme: GraphTheme): Options {
-  return {
-    physics: {
-      enabled: true,
-      solver: 'forceAtlas2Based',
-      forceAtlas2Based: { gravitationalConstant: -220, centralGravity: 0.008, springLength: 260, springConstant: 0.1, damping: 0.65, avoidOverlap: 1 },
-      stabilization: { enabled: true, iterations: 400, fit: true },
-      adaptiveTimestep: true
-    },
-    interaction: { hover: true, tooltipDelay: 150, hideEdgesOnDrag: true, hideEdgesOnZoom: false, navigationButtons: false, keyboard: { enabled: true } },
-    edges: { smooth: { enabled: true, type: 'continuous', roundness: 0.4 } },
-    nodes: { shadow: { enabled: true, color: theme.nodeShadow, size: 8, x: 0, y: 2 } },
-    layout: { improvedLayout: true, randomSeed: 42 }
-  }
+function prefersReducedMotion(): boolean {
+  return import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 export function useMythologyNetwork() {
@@ -107,33 +63,163 @@ export function useMythologyNetwork() {
   const network = shallowRef<Network | null>(null)
   const nodesDataSet = shallowRef<DataSet<VisNode> | null>(null)
   const edgesDataSet = shallowRef<DataSet<VisEdge> | null>(null)
+
   const selectedNodeId = ref<string | null>(null)
   const stabilizing = ref(true)
+  const stabilizationProgress = ref(0)
+  const focusDepth = ref<1 | 2>(2)
+  const labelScript = ref<LabelScript>('sanskrit')
+  const scheme = ref<ResolvedColorScheme>('dark')
 
   const allEdges = mythologyGraph.edges
-
-  // Nodes with no edges at all (e.g. avatar forms and cosmogony figures whose only
-  // links were consort_of/avatar_of/etc. relations trimmed from this graph) are hidden —
-  // they'd render as disconnected dots with nothing to show on click.
   const connectedIds = new Set<string>()
   for (const e of allEdges) {
     connectedIds.add(e.from)
     connectedIds.add(e.to)
   }
   const allNodes = mythologyGraph.nodes.filter(n => connectedIds.has(n.id))
+  const nodesById = new Map(allNodes.map(n => [n.id, n]))
+  const edgeGroups = new Map(allEdges.map(e => [e.id, edgeRelationGroup(e, nodesById)]))
+
+  const activeCategories = ref<Set<DeityCategory>>(new Set(Object.keys(categoryStyles) as DeityCategory[]))
+  const activeRelations = ref<Set<RelationGroup>>(new Set(RELATION_GROUP_ORDER))
+
+  const visibleNodeCount = computed(() =>
+    allNodes.filter(n => activeCategories.value.has(n.category)).length
+  )
+  const visibleEdgeCount = computed(() =>
+    allEdges.filter((e) => {
+      const group = edgeGroups.get(e.id)!
+      const fromNode = nodesById.get(e.from)
+      const toNode = nodesById.get(e.to)
+      return activeRelations.value.has(group)
+        && !!fromNode && activeCategories.value.has(fromNode.category)
+        && !!toNode && activeCategories.value.has(toNode.category)
+    }).length
+  )
+
+  function getTheme(): GraphTheme {
+    return graphThemes[scheme.value]
+  }
+
+  function relationColor(group: RelationGroup): string {
+    const style = relationLineStyles[group]
+    return scheme.value === 'light' ? style.lightColor : style.darkColor
+  }
+
+  function toVisNode(n: DeityNode, dimmed = false): VisNode {
+    const style = categoryStyles[n.category]
+    const theme = getTheme()
+    const fill = scheme.value === 'light' ? style.lightColor : style.color
+    const border = scheme.value === 'light' ? style.lightBorder : style.border
+    const isMajor = n.category === 'trimurti' || n.category === 'source' || n.category === 'devi'
+    const baseSize = labelScript.value === 'both' ? (isMajor ? 18 : 15) : (isMajor ? 22 : 18)
+    const pad = isMajor ? 15 : 12
+    const hidden = !activeCategories.value.has(n.category)
+
+    return {
+      id: n.id,
+      label: formatNodeLabel(n, labelScript.value),
+      shape: 'circle',
+      hidden,
+      font: {
+        color: dimmed ? colorToRgba(theme.dimNodeFont, theme.dimAlpha * 2.8) : theme.nodeFont,
+        size: baseSize,
+        face: labelScript.value === 'english'
+          ? '500 "Geist Variable", system-ui, sans-serif'
+          : '400 "Geist Variable", "Noto Sans Devanagari", sans-serif',
+        strokeWidth: 0,
+        multi: false
+      },
+      borderWidth: isMajor ? 2.5 : 1.75,
+      borderWidthSelected: 3.5,
+      color: dimmed
+        ? {
+            background: colorToRgba(fill, theme.dimAlpha),
+            border: colorToRgba(border, theme.dimAlpha * 1.4)
+          }
+        : {
+            background: fill,
+            border,
+            highlight: { background: fill, border: theme.selectedBorder },
+            hover: { background: fill, border: theme.selectedBorder }
+          },
+      margin: { top: pad, right: pad, bottom: pad, left: pad },
+      group: n.category
+    }
+  }
+
+  function toVisEdge(e: DeityEdge, dimmed = false): VisEdge {
+    const theme = getTheme()
+    const group = edgeGroups.get(e.id)!
+    const style = relationLineStyles[group]
+    const color = relationColor(group)
+    const hidden = !activeRelations.value.has(group)
+
+    return {
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      label: e.label,
+      hidden,
+      dashes: style.dashed ? [6, 5] : false,
+      arrows: { to: { enabled: true, scaleFactor: 0.45 } },
+      color: dimmed
+        ? { color: colorToRgba(color, theme.dimAlpha) }
+        : { color, highlight: theme.edgeHighlight, hover: theme.edgeHighlight },
+      font: {
+        color: dimmed ? colorToRgba(theme.edgeFont, theme.dimAlpha * 2.4) : theme.edgeFont,
+        size: 10,
+        face: '500 "Geist Variable", system-ui, sans-serif',
+        strokeWidth: dimmed ? 0 : 3,
+        strokeColor: theme.edgeStroke,
+        align: 'top'
+      },
+      smooth: { enabled: true, type: 'continuous', roundness: 0.36 },
+      width: style.dashed ? 1.25 : 1.5
+    }
+  }
+
+  function buildOptions(theme: GraphTheme): Options {
+    return {
+      physics: {
+        enabled: true,
+        solver: 'forceAtlas2Based',
+        forceAtlas2Based: {
+          gravitationalConstant: -260,
+          centralGravity: 0.008,
+          springLength: 235,
+          springConstant: 0.085,
+          damping: 0.65,
+          avoidOverlap: 0.9
+        },
+        stabilization: { enabled: true, iterations: 320, updateInterval: 16, fit: true },
+        adaptiveTimestep: true
+      },
+      interaction: {
+        hover: true,
+        tooltipDelay: 180,
+        hideEdgesOnDrag: true,
+        hideEdgesOnZoom: false,
+        navigationButtons: false,
+        keyboard: { enabled: false }
+      },
+      edges: { smooth: { enabled: true, type: 'continuous', roundness: 0.36 } },
+      nodes: {
+        shadow: { enabled: true, color: theme.nodeShadow, size: 10, x: 0, y: 3 },
+        scaling: { label: { enabled: false, drawThreshold: 3 } }
+      },
+      layout: { improvedLayout: true, randomSeed: 42 }
+    }
+  }
 
   function nodeById(id: string): DeityNode | undefined {
-    return allNodes.find(n => n.id === id)
+    return nodesById.get(id)
   }
 
   function edgesForNode(id: string): DeityEdge[] {
     return allEdges.filter(e => e.from === id || e.to === id)
   }
-
-  const nodesById = new Map(allNodes.map(n => [n.id, n]))
-  const activeTheme: GraphTheme = graphTheme
-
-  const HIGHLIGHT_DEPTH = 2
 
   function connectionsWithinDepth(id: string, depth: number): { nodeIds: Set<string>, edgeIds: Set<string> } {
     const nodeIds = new Set<string>([id])
@@ -143,6 +229,8 @@ export function useMythologyNetwork() {
     for (let level = 0; level < depth; level++) {
       const nextFrontier = new Set<string>()
       for (const e of allEdges) {
+        const group = edgeGroups.get(e.id)!
+        if (!activeRelations.value.has(group)) continue
         const fromIn = frontier.has(e.from)
         const toIn = frontier.has(e.to)
         if (!fromIn && !toIn) continue
@@ -159,105 +247,111 @@ export function useMythologyNetwork() {
     return { nodeIds, edgeIds }
   }
 
-  function highlightNode(id: string) {
+  function refreshGraphVisuals() {
     if (!nodesDataSet.value || !edgesDataSet.value) return
-    const { nodeIds: related, edgeIds: relatedEdgeIds } = connectionsWithinDepth(id, HIGHLIGHT_DEPTH)
-
-    const nodeUpdates = allNodes.map((n) => {
-      const inFocus = related.has(n.id)
-      const vis = toVisNode(n, activeTheme)
-      if (inFocus) return vis
-      const style = categoryStyles[n.category]
-      return {
-        ...vis,
-        color: { background: colorToRgba(style.color, DIM_ALPHA), border: colorToRgba(style.border, DIM_ALPHA) },
-        font: { ...vis.font, color: colorToRgba(activeTheme.nodeFont, DIM_ALPHA * 3) }
-      }
-    })
-    nodesDataSet.value.update(nodeUpdates)
-
-    const edgeUpdates = allEdges.map((e) => {
-      const inFocus = relatedEdgeIds.has(e.id)
-      const vis = toVisEdge(e, nodesById, activeTheme)
-      if (inFocus) return vis
-      const baseColor = typeof vis.color === 'object' && vis.color && 'color' in vis.color ? (vis.color as { color?: string }).color : undefined
-      return {
-        ...vis,
-        color: { color: colorToRgba(baseColor ?? activeTheme.edgeDefault, DIM_ALPHA) },
-        font: { ...vis.font, color: colorToRgba(activeTheme.edgeFont, DIM_ALPHA * 3) }
-      }
-    })
-    edgesDataSet.value.update(edgeUpdates)
-
-    network.value?.selectNodes(Array.from(related))
+    const id = selectedNodeId.value
+    if (id) {
+      const { nodeIds: related, edgeIds: relatedEdgeIds } = connectionsWithinDepth(id, focusDepth.value)
+      nodesDataSet.value.update(allNodes.map(n => toVisNode(n, !related.has(n.id))))
+      edgesDataSet.value.update(allEdges.map(e => toVisEdge(e, !relatedEdgeIds.has(e.id))))
+      network.value?.selectNodes([id])
+    } else {
+      nodesDataSet.value.update(allNodes.map(n => toVisNode(n, false)))
+      edgesDataSet.value.update(allEdges.map(e => toVisEdge(e, false)))
+      network.value?.unselectAll()
+    }
   }
 
-  function clearHighlight() {
-    if (!nodesDataSet.value || !edgesDataSet.value) return
-    nodesDataSet.value.update(allNodes.map(n => toVisNode(n, activeTheme)))
-    edgesDataSet.value.update(allEdges.map(e => toVisEdge(e, nodesById, activeTheme)))
-    network.value?.unselectAll()
-  }
-
-  function init(el: HTMLElement) {
+  function init(el: HTMLElement, initialScheme: ResolvedColorScheme = 'dark') {
     container.value = el
-    nodesDataSet.value = new DataSet(allNodes.map(n => toVisNode(n, activeTheme)))
-    edgesDataSet.value = new DataSet(allEdges.map(e => toVisEdge(e, nodesById, activeTheme)))
+    scheme.value = initialScheme
+    el.style.cursor = 'grab'
 
-    const net = new Network(el, { nodes: nodesDataSet.value, edges: edgesDataSet.value }, buildOptions(activeTheme))
+    nodesDataSet.value = new DataSet(allNodes.map(n => toVisNode(n, false)))
+    edgesDataSet.value = new DataSet(allEdges.map(e => toVisEdge(e, false)))
+
+    const net = new Network(
+      el,
+      { nodes: nodesDataSet.value, edges: edgesDataSet.value },
+      buildOptions(getTheme())
+    )
     network.value = net
 
+    net.on('stabilizationProgress', (params: { iterations: number, total: number }) => {
+      stabilizationProgress.value = Math.min(99, Math.round((params.iterations / Math.max(1, params.total)) * 100))
+    })
+
     net.once('stabilizationIterationsDone', () => {
+      stabilizationProgress.value = 100
       stabilizing.value = false
       net.setOptions({ physics: { enabled: false } })
     })
-    // Re-enable physics only while a node is actively being dragged, so
-    // rearranging still feels alive without the whole graph drifting/rotating at rest.
+
+    net.on('hoverNode', () => {
+      if (container.value) container.value.style.cursor = 'pointer'
+    })
+    net.on('blurNode', () => {
+      if (container.value) container.value.style.cursor = 'grab'
+    })
+
     net.on('dragStart', (params) => {
+      if (container.value) container.value.style.cursor = 'grabbing'
       if (params.nodes.length > 0) net.setOptions({ physics: { enabled: true } })
     })
     net.on('dragEnd', (params) => {
+      if (container.value) container.value.style.cursor = 'grab'
       if (params.nodes.length > 0) net.setOptions({ physics: { enabled: false } })
     })
+
     net.on('click', (params) => {
       if (params.nodes.length > 0) {
         focusNode(String(params.nodes[0]))
-      } else {
+      } else if (selectedNodeId.value) {
         selectedNodeId.value = null
-        clearHighlight()
+        refreshGraphVisuals()
       }
     })
 
     return net
   }
 
-  // Screen-space areas covered by floating UI (top bar, side panel, bottom sheet) while a node is focused.
   const focusInsets = { top: 0, right: 0, bottom: 0, left: 0 }
 
   function setFocusInsets(next: Partial<typeof focusInsets>) {
     Object.assign(focusInsets, next)
   }
 
-  const FOCUS_PADDING = 0.92 // fraction of the viewport half-extent left as breathing room
-  const FOCUS_MIN_SCALE = 0.15
-  const FOCUS_MAX_SCALE = 3.5
+  const FOCUS_PADDING = 0.84
+  const FOCUS_MIN_SCALE = 0.62
+  const FOCUS_MAX_SCALE = 1.85
 
   function focusNode(id: string) {
     if (!network.value || !container.value) return
-    selectedNodeId.value = id
-    highlightNode(id)
+    const target = nodesById.get(id)
+    if (!target) return
 
-    const { nodeIds: related } = connectionsWithinDepth(id, HIGHLIGHT_DEPTH)
-    const positions = network.value.getPositions(Array.from(related))
+    // Automatically reveal the target's category if it was filtered out.
+    if (!activeCategories.value.has(target.category)) {
+      const next = new Set(activeCategories.value)
+      next.add(target.category)
+      activeCategories.value = next
+    }
+
+    selectedNodeId.value = id
+    refreshGraphVisuals()
+
+    // Frame the immediate 1-hop family cleanly so labels stay legible even on hub figures.
+    const { nodeIds: frameSet } = connectionsWithinDepth(id, 1)
+    const positions = network.value.getPositions(Array.from(frameSet))
     const center = positions[id]
     if (!center) return
 
     const { top, right, bottom, left } = focusInsets
-    const clientWidth = Math.max(120, container.value.clientWidth - left - right)
-    const clientHeight = Math.max(120, container.value.clientHeight - top - bottom)
+    const clientWidth = Math.max(160, container.value.clientWidth - left - right)
+    const clientHeight = Math.max(160, container.value.clientHeight - top - bottom)
     let maxDx = 0
     let maxDy = 0
-    for (const otherId of related) {
+    for (const otherId of frameSet) {
       if (otherId === id) continue
       const pos = positions[otherId]
       if (!pos) continue
@@ -267,23 +361,25 @@ export function useMythologyNetwork() {
     const scaleX = maxDx > 0 ? (clientWidth / 2) * FOCUS_PADDING / maxDx : FOCUS_MAX_SCALE
     const scaleY = maxDy > 0 ? (clientHeight / 2) * FOCUS_PADDING / maxDy : FOCUS_MAX_SCALE
     const scale = Math.min(FOCUS_MAX_SCALE, Math.max(FOCUS_MIN_SCALE, Math.min(scaleX, scaleY)))
+    const dur = prefersReducedMotion() ? 0 : 420
 
     network.value.moveTo({
       position: center,
       scale,
       offset: { x: (left - right) / 2, y: (top - bottom) / 2 },
-      animation: { duration: 500, easingFunction: 'easeInOutQuad' }
+      animation: dur > 0 ? { duration: dur, easingFunction: 'easeOutQuad' } : false
     })
   }
 
   function resetView() {
     if (!network.value) return
-    network.value.fit({ animation: { duration: 500, easingFunction: 'easeInOutQuad' } })
+    const dur = prefersReducedMotion() ? 0 : 420
     selectedNodeId.value = null
-    clearHighlight()
+    refreshGraphVisuals()
+    network.value.fit({ animation: dur > 0 ? { duration: dur, easingFunction: 'easeOutQuad' } : false })
   }
 
-  const ZOOM_STEP = 1.25
+  const ZOOM_STEP = 1.28
   const ZOOM_MIN = 0.05
   const ZOOM_MAX = 4
 
@@ -291,32 +387,72 @@ export function useMythologyNetwork() {
     if (!network.value) return
     const current = network.value.getScale()
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, current * factor))
-    network.value.moveTo({ scale: next, animation: { duration: 200, easingFunction: 'easeInOutQuad' } })
+    const dur = prefersReducedMotion() ? 0 : 180
+    network.value.moveTo({
+      scale: next,
+      animation: dur > 0 ? { duration: dur, easingFunction: 'easeOutQuad' } : false
+    })
   }
 
-  function zoomIn() {
-    zoomBy(ZOOM_STEP)
+  function zoomIn() { zoomBy(ZOOM_STEP) }
+  function zoomOut() { zoomBy(1 / ZOOM_STEP) }
+
+  function setScheme(next: ResolvedColorScheme) {
+    if (scheme.value === next) return
+    scheme.value = next
+    if (network.value) {
+      const theme = getTheme()
+      network.value.setOptions({ nodes: { shadow: { enabled: true, color: theme.nodeShadow, size: 10, x: 0, y: 3 } } })
+      refreshGraphVisuals()
+    }
   }
 
-  function zoomOut() {
-    zoomBy(1 / ZOOM_STEP)
+  function setLabelScript(next: LabelScript) {
+    if (labelScript.value === next) return
+    labelScript.value = next
+    refreshGraphVisuals()
   }
 
-  function filterByCategories(activeCategories: Set<string>) {
-    if (!nodesDataSet.value) return
-    const updates = allNodes.map(n => ({ id: n.id, hidden: !activeCategories.has(n.category) }))
-    nodesDataSet.value.update(updates)
+  function setFocusDepth(next: 1 | 2) {
+    if (focusDepth.value === next) return
+    focusDepth.value = next
+    if (selectedNodeId.value) focusNode(selectedNodeId.value)
+  }
+
+  function filterByCategories(next: Set<DeityCategory>) {
+    activeCategories.value = new Set(next)
+    refreshGraphVisuals()
+  }
+
+  function filterByRelations(next: Set<RelationGroup>) {
+    activeRelations.value = new Set(next)
+    refreshGraphVisuals()
   }
 
   function searchHighlight(query: string): DeityNode[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
-    return allNodes.filter(n =>
-      n.name.toLowerCase().includes(q) ||
-      n.sanskrit?.includes(q) ||
-      n.epithet?.toLowerCase().includes(q) ||
-      n.summary.toLowerCase().includes(q)
-    ).slice(0, 8)
+    const scored: { node: DeityNode, rank: number }[] = []
+    for (const n of allNodes) {
+      const name = n.name.toLowerCase()
+      const sanskrit = n.sanskrit ?? ''
+      const epithet = n.epithet?.toLowerCase() ?? ''
+      const summary = n.summary.toLowerCase()
+      const domain = n.domain?.join(' ').toLowerCase() ?? ''
+
+      let rank = 0
+      if (name === q || sanskrit === q) rank = 100
+      else if (name.startsWith(q) || sanskrit.startsWith(q)) rank = 80
+      else if (name.includes(q) || sanskrit.includes(q)) rank = 60
+      else if (epithet.includes(q) || domain.includes(q)) rank = 40
+      else if (summary.includes(q)) rank = 20
+
+      if (rank > 0) scored.push({ node: n, rank })
+    }
+    return scored
+      .toSorted((a, b) => b.rank - a.rank || a.node.name.localeCompare(b.node.name))
+      .slice(0, 10)
+      .map(s => s.node)
   }
 
   function destroy() {
@@ -328,16 +464,28 @@ export function useMythologyNetwork() {
     network,
     selectedNodeId,
     stabilizing,
+    stabilizationProgress,
+    focusDepth,
+    labelScript,
+    activeCategories,
+    activeRelations,
+    visibleNodeCount,
+    visibleEdgeCount,
     allNodes,
     allEdges,
+    nodesById,
     init,
     destroy,
     focusNode,
     setFocusInsets,
+    setScheme,
+    setLabelScript,
+    setFocusDepth,
     resetView,
     zoomIn,
     zoomOut,
     filterByCategories,
+    filterByRelations,
     searchHighlight,
     nodeById,
     edgesForNode

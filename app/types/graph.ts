@@ -47,6 +47,16 @@ export interface DeityEdge {
   note?: string
 }
 
+export type RelationGroup =
+  | 'mother'
+  | 'father'
+  | 'sister'
+  | 'brother'
+  | 'consort'
+  | 'cosmic'
+
+export type LabelScript = 'sanskrit' | 'english' | 'both'
+
 export interface MythologyGraph {
   nodes: DeityNode[]
   edges: DeityEdge[]

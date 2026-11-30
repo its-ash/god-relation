@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import type { ResolvedColorScheme } from '~/composables/useColorScheme'
+
+const props = defineProps<{ scheme: ResolvedColorScheme }>()
 const emit = defineEmits<{ ready: [ret: ReturnType<typeof useMythologyNetwork>] }>()
 
-const el = ref<HTMLElement | null>(null)
+const canvasEl = useTemplateRef<HTMLElement>('canvasEl')
 const graph = useMythologyNetwork()
 
+watch(() => props.scheme, next => graph.setScheme(next))
+
 onMounted(() => {
-  if (el.value) {
-    graph.init(el.value)
+  if (canvasEl.value) {
+    graph.init(canvasEl.value, props.scheme)
     emit('ready', graph)
   }
 })
@@ -19,15 +24,25 @@ defineExpose({ graph })
 </script>
 
 <template>
-  <div class="canvas-wrap">
-    <div ref="el" class="canvas" />
-    <Transition name="fade">
-      <div v-if="graph.stabilizing.value" class="loading">
-        <div class="loading-ring" />
-        <span>Arranging the pantheon…</span>
+  <main id="graph-stage" class="canvas-wrap" aria-label="Hindu mythology genealogy graph">
+    <div ref="canvasEl" class="canvas" tabindex="0" aria-label="Interactive mythology network canvas" />
+    <Transition name="status">
+      <div
+        v-if="graph.stabilizing.value"
+        class="status-pill surface"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="status-row">
+          <span class="status-label">Arranging pantheon</span>
+          <span class="status-pct tabular">{{ graph.stabilizationProgress.value }}%</span>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill" :style="{ transform: `scaleX(${graph.stabilizationProgress.value / 100})` }" />
+        </div>
       </div>
     </Transition>
-  </div>
+  </main>
 </template>
 
 <style scoped>
@@ -41,37 +56,72 @@ defineExpose({ graph })
   width: 100%;
   height: 100%;
   touch-action: none;
+  outline: none;
 }
 
-.loading {
+.canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.status-pill {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  bottom: 1.5rem;
+  transform: translateX(-50%);
+  z-index: 25;
+  min-width: 15.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  background: var(--bg);
-  color: var(--text-dim);
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 1.125rem;
-  z-index: 5;
+  gap: 0.5rem;
+  pointer-events: none;
 }
 
-.loading-ring {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 50%;
-  border: 2px solid rgba(236, 222, 196, 0.12);
-  border-top-color: var(--accent);
-  animation: spin 0.9s linear infinite;
+.status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.status-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text);
 }
 
-.fade-enter-active, .fade-leave-active { transition: opacity 0.4s ease; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
+.status-pct {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+
+.progress-track {
+  width: 100%;
+  height: 0.25rem;
+  border-radius: var(--radius-full);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.progress-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 140ms var(--ease-out);
+}
+
+.status-enter-active,
+.status-leave-active {
+  transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
+}
+
+.status-enter-from,
+.status-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 0.5rem);
+}
 </style>

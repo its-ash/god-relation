@@ -1,45 +1,88 @@
 <script setup lang="ts">
+import { Moon, PanelLeft, RotateCcw, Sun, X } from '@lucide/vue'
 import { categoryStyles } from '~/data/categoryStyles'
-import { MOTHER_COLOR, FATHER_COLOR, SISTER_COLOR, BROTHER_COLOR, WIFE_COLOR } from '~/data/relationLineStyles'
-import type { DeityCategory } from '~/types/graph'
+import { RELATION_GROUP_ORDER } from '~/data/relationLineStyles'
+import { edgeRelationGroup } from '~/composables/useMythologyNetwork'
+import type { DeityCategory, LabelScript, RelationGroup } from '~/types/graph'
 
 const REM = 16
-const TOPBAR_INSET = 5 * REM
-const PANEL_INSET = 24 * REM
-const LEGEND_INSET = 17.5 * REM
-const MOBILE_TOP_INSET = 4.5 * REM
+const TOPBAR_INSET = 3.75 * REM
+const INSPECTOR_INSET = 24.5 * REM
+const SIDEBAR_INSET = 18 * REM
 const MOBILE_SHEET_PEEK = 0.48
 
 useHead({
-  htmlAttrs: { lang: 'en' },
-  meta: [
-    { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-    { name: 'theme-color', content: '#07080d' }
-  ]
+  htmlAttrs: { lang: 'en' }
 })
 
 type Graph = ReturnType<typeof useMythologyNetwork>
 
 const graphApi = shallowRef<Graph | null>(null)
 const isMobile = useMediaQuery('(max-width: 47.99rem)')
-const legendOpen = ref(false)
-
-const lineLegend = [
-  { label: 'Mother of', color: MOTHER_COLOR },
-  { label: 'Father of', color: FATHER_COLOR },
-  { label: 'Sister of', color: SISTER_COLOR },
-  { label: 'Brother of', color: BROTHER_COLOR },
-  { label: 'Wife / consort', color: WIFE_COLOR }
-]
+const isCompactDesktop = useMediaQuery('(max-width: 64rem)')
+const { resolved: colorScheme, toggle: toggleColorScheme } = useColorScheme()
+const sidebarOpen = ref(false)
+const historyStack = ref<string[]>([])
 
 const allCategories = Object.keys(categoryStyles) as DeityCategory[]
 const activeCategories = ref<Set<DeityCategory>>(new Set(allCategories))
-const hiddenCount = computed(() => allCategories.length - activeCategories.value.size)
+const activeRelations = ref<Set<RelationGroup>>(new Set(RELATION_GROUP_ORDER))
+const labelScript = ref<LabelScript>('sanskrit')
 
 const categoryCounts = computed(() => {
   const res: Partial<Record<DeityCategory, number>> = {}
   for (const n of graphApi.value?.allNodes ?? []) res[n.category] = (res[n.category] ?? 0) + 1
   return res
+})
+
+const relationCounts = computed(() => {
+  const res: Partial<Record<RelationGroup, number>> = {}
+  const g = graphApi.value
+  if (!g) return res
+  for (const e of g.allEdges) {
+    const grp = edgeRelationGroup(e, g.nodesById)
+    res[grp] = (res[grp] ?? 0) + 1
+  }
+  return res
+})
+
+const activeFilterCount = computed(() => {
+  const presentCats = allCategories.filter(c => (categoryCounts.value[c] ?? 0) > 0)
+  const hiddenCats = presentCats.filter(c => !activeCategories.value.has(c)).length
+  const hiddenRels = RELATION_GROUP_ORDER.filter(r => !activeRelations.value.has(r)).length
+  return hiddenCats + hiddenRels
+})
+
+const selectedNode = computed(() => {
+  const id = graphApi.value?.selectedNodeId.value
+  return id ? graphApi.value?.nodeById(id) ?? null : null
+})
+
+const selectedEdges = computed(() => {
+  const id = graphApi.value?.selectedNodeId.value
+  return id && graphApi.value ? graphApi.value.edgesForNode(id) : []
+})
+
+const previousNode = computed(() => {
+  if (historyStack.value.length < 2 || !graphApi.value) return null
+  const prevId = historyStack.value[historyStack.value.length - 2]
+  return prevId ? graphApi.value.nodeById(prevId) ?? null : null
+})
+
+const visibleNodeCount = computed(() => graphApi.value?.visibleNodeCount.value ?? 0)
+const totalNodeCount = computed(() => graphApi.value?.allNodes.length ?? 0)
+const visibleEdgeCount = computed(() => graphApi.value?.visibleEdgeCount.value ?? 0)
+const totalEdgeCount = computed(() => graphApi.value?.allEdges.length ?? 0)
+const focusDepth = computed(() => graphApi.value?.focusDepth.value ?? 2)
+
+watch(() => graphApi.value?.selectedNodeId.value, (id) => {
+  if (!id) {
+    historyStack.value = []
+    return
+  }
+  if (isCompactDesktop.value) sidebarOpen.value = false
+  const last = historyStack.value[historyStack.value.length - 1]
+  if (last !== id) historyStack.value = [...historyStack.value.slice(-14), id]
 })
 
 function onReady(g: Graph) {
@@ -54,17 +97,48 @@ function toggleCategory(cat: DeityCategory) {
   graphApi.value?.filterByCategories(next)
 }
 
-function showAllCategories() {
+function resetCategories() {
   activeCategories.value = new Set(allCategories)
   graphApi.value?.filterByCategories(activeCategories.value)
 }
 
+function toggleRelation(rel: RelationGroup) {
+  const next = new Set(activeRelations.value)
+  next.has(rel) ? next.delete(rel) : next.add(rel)
+  activeRelations.value = next
+  graphApi.value?.filterByRelations(next)
+}
+
+function resetRelations() {
+  activeRelations.value = new Set(RELATION_GROUP_ORDER)
+  graphApi.value?.filterByRelations(activeRelations.value)
+}
+
+function setScript(next: LabelScript) {
+  labelScript.value = next
+  graphApi.value?.setLabelScript(next)
+}
+
+function setDepth(next: 1 | 2) {
+  graphApi.value?.setFocusDepth(next)
+}
+
 function selectNode(id: string) {
-  if (isMobile.value) legendOpen.value = false
+  if (isCompactDesktop.value) sidebarOpen.value = false
+  syncInsets()
   graphApi.value?.focusNode(id)
 }
 
+function navigateBack() {
+  if (historyStack.value.length < 2) return
+  const trimmed = historyStack.value.slice(0, -1)
+  const targetId = trimmed[trimmed.length - 1]
+  historyStack.value = trimmed
+  if (targetId) graphApi.value?.focusNode(targetId)
+}
+
 function closeDetail() {
+  historyStack.value = []
   graphApi.value?.resetView()
 }
 
@@ -72,18 +146,46 @@ function syncInsets() {
   const g = graphApi.value
   if (!g) return
   g.setFocusInsets(isMobile.value
-    ? { top: MOBILE_TOP_INSET, right: 0, left: 0, bottom: window.innerHeight * MOBILE_SHEET_PEEK }
-    : { top: TOPBAR_INSET, right: PANEL_INSET, left: legendOpen.value ? LEGEND_INSET : 0, bottom: 0 })
+    ? { top: TOPBAR_INSET, right: 0, left: 0, bottom: window.innerHeight * MOBILE_SHEET_PEEK }
+    : {
+        top: TOPBAR_INSET,
+        right: INSPECTOR_INSET,
+        left: sidebarOpen.value ? SIDEBAR_INSET : 0,
+        bottom: 0
+      })
 }
 
 watch(isMobile, (m) => {
-  legendOpen.value = !m
+  sidebarOpen.value = !m
   syncInsets()
 }, { flush: 'post' })
-watch(legendOpen, syncInsets)
+watch([sidebarOpen, selectedNode], syncInsets)
+
+function onKey(e: KeyboardEvent) {
+  const target = e.target as HTMLElement | null
+  const inField = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  if (inField) return
+
+  if (e.key === 'Escape') {
+    if (isMobile.value && sidebarOpen.value) sidebarOpen.value = false
+    else if (graphApi.value?.selectedNodeId.value) closeDetail()
+  } else if (e.key === '+' || e.key === '=') {
+    e.preventDefault()
+    graphApi.value?.zoomIn()
+  } else if (e.key === '-') {
+    e.preventDefault()
+    graphApi.value?.zoomOut()
+  } else if (e.key === '0') {
+    e.preventDefault()
+    graphApi.value?.resetView()
+  } else if (e.altKey && e.key === 'ArrowLeft') {
+    e.preventDefault()
+    navigateBack()
+  }
+}
 
 onMounted(() => {
-  legendOpen.value = !window.matchMedia('(max-width: 47.99rem)').matches
+  sidebarOpen.value = !window.matchMedia('(max-width: 47.99rem)').matches
   window.addEventListener('resize', syncInsets)
   window.addEventListener('keydown', onKey)
 })
@@ -92,101 +194,120 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', syncInsets)
   window.removeEventListener('keydown', onKey)
 })
-
-function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || (e.target as HTMLElement | null)?.tagName === 'INPUT') return
-  if (isMobile.value && legendOpen.value) legendOpen.value = false
-  else if (graphApi.value?.selectedNodeId.value) closeDetail()
-}
-
-const selectedNode = computed(() => {
-  const id = graphApi.value?.selectedNodeId.value
-  return id ? graphApi.value?.nodeById(id) ?? null : null
-})
-
-const selectedEdges = computed(() => {
-  const id = graphApi.value?.selectedNodeId.value
-  return id && graphApi.value ? graphApi.value.edgesForNode(id) : []
-})
-
-const nodeCount = computed(() => graphApi.value?.allNodes.length ?? 0)
-const edgeCount = computed(() => graphApi.value?.allEdges.length ?? 0)
 </script>
 
 <template>
-  <div class="app" :class="{ mobile: isMobile, 'has-detail': !!selectedNode, 'has-legend': legendOpen }">
-    <GraphCanvas class="stage" @ready="onReady" />
+  <div class="app" :class="{ mobile: isMobile, 'has-detail': !!selectedNode, 'has-sidebar': sidebarOpen }">
+    <a href="#graph-stage" class="skip-link">Skip to graph</a>
 
-    <header class="topbar surface">
-      <div class="brand">
-        <img src="/favicon.svg" alt="" class="logo" width="28" height="28">
-        <div class="brand-text">
-          <h1>Devajāla</h1>
-          <span class="tagline" lang="sa">देवजाल</span>
+    <GraphCanvas class="stage" :scheme="colorScheme" @ready="onReady" />
+
+    <header class="topbar surface-docked">
+      <div class="top-left">
+        <button
+          type="button"
+          class="chrome-btn"
+          :class="{ on: sidebarOpen }"
+          :aria-expanded="sidebarOpen"
+          aria-controls="filter-sidebar"
+          aria-label="Toggle filter sidebar"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <PanelLeft :size="17" :stroke-width="1.9" aria-hidden="true" />
+          <span class="btn-text">Filters</span>
+          <span v-if="activeFilterCount" class="filter-pill tabular">{{ activeFilterCount }}</span>
+        </button>
+
+        <div class="brand">
+          <img src="/favicon.svg" alt="" class="logo" width="26" height="26">
+          <div class="brand-text">
+            <h1>Devajāla</h1>
+            <span class="tagline" lang="sa">देवजाल</span>
+          </div>
         </div>
       </div>
 
       <div class="search-slot">
-        <SearchBar v-if="graphApi" :search="graphApi.searchHighlight" @select="selectNode" />
+        <SearchBar
+          v-if="graphApi"
+          :search="graphApi.searchHighlight"
+          :scheme="colorScheme"
+          @select="selectNode"
+        />
       </div>
 
-      <p class="stats">
-        <span><strong>{{ nodeCount }}</strong> figures</span>
-        <span><strong>{{ edgeCount }}</strong> relations</span>
-      </p>
+      <div class="top-right">
+        <p class="stats tabular" aria-live="polite">
+          <span>
+            <strong>{{ visibleNodeCount }}</strong><template v-if="visibleNodeCount !== totalNodeCount">/{{ totalNodeCount }}</template> figures
+          </span>
+          <span>
+            <strong>{{ visibleEdgeCount }}</strong><template v-if="visibleEdgeCount !== totalEdgeCount">/{{ totalEdgeCount }}</template> relations
+          </span>
+        </p>
 
-      <button
-        class="filter-btn"
-        :class="{ on: legendOpen }"
-        :aria-expanded="legendOpen"
-        aria-controls="legend-panel"
-        @click="legendOpen = !legendOpen"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
-        <span class="filter-label">Filters</span>
-        <span v-if="hiddenCount" class="badge">{{ hiddenCount }}</span>
-      </button>
+        <button
+          type="button"
+          class="chrome-btn icon-only"
+          :aria-label="colorScheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+          :title="colorScheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+          @click="toggleColorScheme"
+        >
+          <Sun v-if="colorScheme === 'dark'" :size="17" :stroke-width="1.9" aria-hidden="true" />
+          <Moon v-else :size="17" :stroke-width="1.9" aria-hidden="true" />
+        </button>
+      </div>
     </header>
 
     <Transition name="fade">
-      <div v-if="isMobile && legendOpen" class="scrim" @click="legendOpen = false" />
+      <div v-if="isMobile && sidebarOpen" class="scrim" @click="sidebarOpen = false" />
     </Transition>
 
     <Transition :name="isMobile ? 'sheet' : 'panel-left'">
-      <aside v-if="legendOpen" id="legend-panel" class="legend-panel surface" aria-label="Legend and filters">
-        <span v-if="isMobile" class="handle" aria-hidden="true" />
-        <div class="legend-scroll">
-          <section>
-            <div class="section-head">
-              <h2 class="eyebrow">Figures</h2>
-              <button v-if="hiddenCount" class="link-btn" @click="showAllCategories">Show all</button>
-            </div>
-            <LegendFilter v-if="graphApi" :active="activeCategories" :counts="categoryCounts" @toggle="toggleCategory" />
-          </section>
+      <aside
+        v-if="sidebarOpen"
+        id="filter-sidebar"
+        class="sidebar"
+        :class="isMobile ? 'surface' : 'surface-docked'"
+        aria-label="Legend and filters"
+      >
+        <div v-if="isMobile" class="sheet-head">
+          <span class="handle" aria-hidden="true" />
+          <span class="eyebrow">Filters & Legend</span>
+          <button type="button" class="sheet-close" aria-label="Close filters" @click="sidebarOpen = false">
+            <X :size="16" :stroke-width="2" aria-hidden="true" />
+          </button>
+        </div>
 
-          <section>
-            <h2 class="eyebrow">Relation lines</h2>
-            <ul class="line-legend">
-              <li v-for="l in lineLegend" :key="l.label">
-                <span class="line" :style="{ background: l.color }" />
-                {{ l.label }}
-              </li>
-            </ul>
-          </section>
+        <div class="sidebar-scroll">
+          <LegendFilter
+            v-if="graphApi"
+            :active-categories="activeCategories"
+            :category-counts="categoryCounts"
+            :active-relations="activeRelations"
+            :relation-counts="relationCounts"
+            :label-script="labelScript"
+            :scheme="colorScheme"
+            @toggle-category="toggleCategory"
+            @reset-categories="resetCategories"
+            @toggle-relation="toggleRelation"
+            @reset-relations="resetRelations"
+            @set-script="setScript"
+          />
 
           <section class="about">
             <h2 class="eyebrow">About</h2>
-            <p>A map of Hindu mythology, from Brahman and the Trimurti through the Great Goddess, the Devas and Vishnu's avatars to the families of the Ramayana and Mahabharata.</p>
-            <p class="hint">{{ isMobile ? 'Tap a figure to trace its family. Pinch to zoom, drag to pan.' : 'Click a figure to trace its family. Drag to rearrange, scroll to zoom, press / to search.' }}</p>
+            <p>Genealogy atlas of Hindu mythology spanning Brahman, the Trimurti, the Great Goddess, Devas, sages, Vishnu’s avatars, and the Solar and Lunar dynasties.</p>
+            <p class="hint">{{ isMobile ? 'Tap a figure to trace its lineage. Pinch to zoom, drag to pan.' : 'Click a figure to inspect its family. Drag to move, scroll to zoom, press / to search, 0 to fit.' }}</p>
           </section>
         </div>
       </aside>
     </Transition>
 
     <Transition name="fade">
-      <button v-if="selectedNode && !isMobile" class="reset-view surface" @click="closeDetail">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
-        Show full graph
+      <button v-if="selectedNode && !isMobile" type="button" class="reset-view surface" @click="closeDetail">
+        <RotateCcw :size="14" :stroke-width="2" aria-hidden="true" />
+        <span>Show full graph</span>
       </button>
     </Transition>
 
@@ -196,7 +317,7 @@ const edgeCount = computed(() => graphApi.value?.allEdges.length ?? 0)
         class="zoom"
         @zoom-in="graphApi.zoomIn"
         @zoom-out="graphApi.zoomOut"
-        @fit="graphApi.resetView"
+        @fit="closeDetail"
       />
     </Transition>
 
@@ -205,10 +326,15 @@ const edgeCount = computed(() => graphApi.value?.allEdges.length ?? 0)
         v-if="selectedNode && graphApi"
         :node="selectedNode"
         :edges="selectedEdges"
-        :node-by-id="graphApi.nodeById"
+        :nodes-by-id="graphApi.nodesById"
         :mobile="isMobile"
+        :scheme="colorScheme"
+        :focus-depth="focusDepth"
+        :previous-node="previousNode"
         @select="selectNode"
+        @back="navigateBack"
         @close="closeDetail"
+        @set-depth="setDepth"
       />
     </Transition>
   </div>
@@ -226,48 +352,59 @@ const edgeCount = computed(() => graphApi.value?.allEdges.length ?? 0)
   inset: 0;
 }
 
-/* Top bar */
+/* Full-width edge-to-edge docked topbar (Design §7) */
 .topbar {
-  position: absolute;
-  top: 0.75rem;
-  left: 0.75rem;
-  right: 0.75rem;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 40;
   height: var(--topbar-h);
   display: flex;
   align-items: center;
-  gap: 1.25rem;
-  padding: 0 0.75rem 0 1rem;
-  border-radius: 1.25rem;
+  gap: 1rem;
+  padding: 0 1rem;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.brand {
+.top-left,
+.top-right {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   flex-shrink: 0;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
 .logo {
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 0.375rem;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: var(--radius-xs);
+  outline: 1px solid light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
+  outline-offset: -1px;
 }
 
 .brand-text {
   display: flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.4375rem;
 }
 
 h1 {
   font-family: var(--font-display);
-  font-size: 1.375rem;
+  font-size: 1.25rem;
   font-weight: 500;
   font-variation-settings: 'opsz' 72;
   letter-spacing: -0.02em;
   line-height: 1;
   margin: 0;
+  color: var(--text);
 }
 
 .tagline {
@@ -278,13 +415,14 @@ h1 {
 
 .search-slot {
   flex: 1;
-  max-width: 30rem;
+  max-width: 28rem;
   margin: 0 auto;
 }
 
 .stats {
   display: flex;
-  gap: 1rem;
+  align-items: center;
+  gap: 0.875rem;
   margin: 0;
   font-size: 0.75rem;
   color: var(--text-faint);
@@ -292,242 +430,322 @@ h1 {
 }
 
 .stats strong {
-  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
-.filter-btn {
+.chrome-btn {
   position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  height: 2.5rem;
-  padding: 0 1rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  justify-content: center;
+  gap: 0.4375rem;
+  height: 2.375rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text-muted);
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  white-space: nowrap;
+  transition: color 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), transform 120ms var(--ease-out);
 }
 
-.filter-btn svg { width: 1rem; height: 1rem; }
-.filter-btn:active { transform: scale(0.96); }
-.filter-btn.on { color: var(--accent); border-color: rgba(232, 176, 74, 0.4); background: var(--accent-dim); }
+.chrome-btn.icon-only {
+  width: 2.375rem;
+  padding: 0;
+}
 
-.badge {
+.chrome-btn:active {
+  transform: scale(0.97);
+}
+
+.chrome-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.filter-pill {
   min-width: 1.125rem;
   height: 1.125rem;
   padding: 0 0.3125rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent);
-  color: #1a1206;
+  color: var(--accent-fg);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: 600;
   display: grid;
   place-items: center;
 }
 
-/* Legend panel */
-.legend-panel {
-  position: absolute;
+/* Docked left sidebar */
+.sidebar {
+  position: fixed;
   z-index: 30;
-  top: calc(var(--topbar-h) + 1.25rem);
-  left: 0.75rem;
-  width: 16.5rem;
-  max-height: calc(100dvh - var(--topbar-h) - 2rem);
-  border-radius: 1.25rem;
+  top: var(--topbar-h);
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-w);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.legend-scroll {
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 1.25rem 0.75rem 1.25rem;
+  padding: 1.125rem 0.75rem 1.5rem;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
 }
 
-.legend-scroll .eyebrow { padding: 0 0.625rem; margin-bottom: 0.5rem; }
-
-.section-head {
+.about {
+  padding: 1rem 0.5rem 0;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.link-btn {
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: 0.75rem;
-  font-weight: 500;
-  cursor: pointer;
-  padding: 0.25rem 0.625rem;
-}
-
-.line-legend {
-  list-style: none;
-  margin: 0;
-  padding: 0 0.625rem;
-  display: grid;
-  gap: 0.625rem;
-  font-size: 0.8125rem;
-  color: var(--text);
-}
-
-.line-legend li {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.line {
-  width: 1.375rem;
-  height: 0.125rem;
-  border-radius: 2px;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .about p {
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  color: var(--text-dim);
-  margin: 0 0 0.625rem;
-  padding: 0 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+  margin: 0;
 }
 
-.about .hint { color: var(--text); }
-
-.handle {
-  display: block;
-  width: 2.5rem;
-  height: 0.25rem;
-  margin: 0.625rem auto 0;
-  border-radius: 999px;
-  background: var(--border-strong);
-  flex-shrink: 0;
+.about .hint {
+  color: var(--text-faint);
 }
 
 /* Canvas HUD */
 .reset-view {
-  position: absolute;
-  z-index: 20;
-  bottom: 0.75rem;
+  position: fixed;
+  z-index: 22;
+  bottom: 1rem;
   left: 50%;
-  transform: translateX(calc(-50% - 12rem));
-  display: flex;
+  transform: translateX(calc(-50% - 12.25rem));
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  height: 2.75rem;
-  padding: 0 1.125rem;
-  border-radius: 999px;
+  height: 2.375rem;
+  padding: 0 1rem;
+  border-radius: var(--radius-full);
   color: var(--text);
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
+  white-space: nowrap;
+  transition: color 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), transform 260ms var(--ease-out), opacity 180ms ease;
 }
 
-.reset-view svg { width: 0.875rem; height: 0.875rem; }
-.has-legend .reset-view { transform: translateX(calc(-50% - 3.25rem)); }
+.has-sidebar .reset-view {
+  transform: translateX(calc(-50% - 3.25rem));
+}
+
+.reset-view:active {
+  transform: translateX(calc(-50% - 12.25rem)) scale(0.97);
+}
+
+.has-sidebar .reset-view:active {
+  transform: translateX(calc(-50% - 3.25rem)) scale(0.97);
+}
 
 .zoom {
-  position: absolute;
-  z-index: 20;
-  right: 0.75rem;
-  bottom: 0.75rem;
-  transition: transform 0.3s var(--ease-out), opacity 0.2s ease;
+  position: fixed;
+  z-index: 22;
+  right: 1rem;
+  bottom: 1rem;
+  transition: transform 260ms var(--ease-out), opacity 180ms ease;
 }
 
-.has-detail:not(.mobile) .zoom { transform: translateX(-23.25rem); }
+.has-detail:not(.mobile) .zoom {
+  transform: translateX(calc(-1 * var(--inspector-w)));
+}
 
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 29;
-  background: rgba(4, 5, 9, 0.55);
+  background: var(--scrim);
+}
+
+.sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.125rem 0.75rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.handle {
+  position: absolute;
+  top: 0.4375rem;
+  left: 50%;
+  width: 2.25rem;
+  height: 0.25rem;
+  transform: translateX(-50%);
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+}
+
+.sheet-close {
+  width: 2.75rem;
+  height: 2.75rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  cursor: pointer;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .filter-btn:hover { color: var(--text); border-color: var(--border-strong); }
-  .filter-btn.on:hover { color: var(--accent); }
-  .reset-view:hover { color: var(--accent); border-color: rgba(232, 176, 74, 0.4); }
-  .link-btn:hover { text-decoration: underline; }
+  .chrome-btn:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+
+  .chrome-btn.on:hover {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+
+  .reset-view:hover {
+    color: var(--accent);
+    border-color: var(--accent-border);
+  }
 }
 
-/* Mid widths: tuck stats away before the search gets cramped */
-@media (max-width: 68rem) {
-  .stats { display: none; }
+@media (max-width: 70rem) {
+  .stats {
+    display: none;
+  }
 }
 
-/* Mobile */
-.mobile .topbar {
-  top: max(0.5rem, env(safe-area-inset-top));
-  left: 0.5rem;
-  right: 0.5rem;
-  height: 3.5rem;
-  gap: 0.5rem;
-  padding: 0 0.5rem;
-  border-radius: 1rem;
+@media (max-width: 47.99rem) {
+  .topbar {
+    height: calc(3.75rem + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 0.5rem 0;
+    gap: 0.5rem;
+  }
+
+  .brand-text,
+  .btn-text {
+    display: none;
+  }
+
+  .top-left,
+  .top-right {
+    gap: 0.375rem;
+  }
+
+  .chrome-btn,
+  .chrome-btn.icon-only {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+  }
+
+  .filter-pill {
+    position: absolute;
+    top: -0.25rem;
+    right: -0.25rem;
+  }
+
+  .search-slot {
+    max-width: none;
+  }
+
+  .sidebar {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 82dvh;
+    border-right: none;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sidebar-scroll {
+    padding: 1rem 1rem 1.5rem;
+  }
+
+  .zoom {
+    right: 0.75rem;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
 }
 
-.mobile .brand-text { display: none; }
-.mobile .brand { padding-left: 0.25rem; }
-.mobile .search-slot { max-width: none; }
-.mobile .filter-btn { width: 2.5rem; padding: 0; justify-content: center; }
-.mobile .filter-label { display: none; }
-
-.mobile .badge {
-  position: absolute;
-  top: -0.25rem;
-  right: -0.25rem;
+/* Transitions (exit < enter, transform + opacity only) */
+.fade-enter-active {
+  transition: opacity 200ms var(--ease-out);
+}
+.fade-leave-active {
+  transition: opacity 140ms var(--ease-out);
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 
-.mobile .legend-panel {
-  position: fixed;
-  top: auto;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: auto;
-  max-height: 80dvh;
-  border-radius: 1.25rem 1.25rem 0 0;
-  border-bottom: none;
-  padding-bottom: env(safe-area-inset-bottom);
+.panel-left-enter-active,
+.panel-right-enter-active {
+  transition: transform 240ms var(--ease-out), opacity 200ms var(--ease-out);
+}
+.panel-left-leave-active,
+.panel-right-leave-active {
+  transition: transform 170ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+.panel-left-enter-from,
+.panel-left-leave-to {
+  transform: translateX(-100%);
+  opacity: 0;
+}
+.panel-right-enter-from,
+.panel-right-leave-to {
+  transform: translateX(100%);
+  opacity: 0;
 }
 
-.mobile .legend-scroll { padding: 1rem 1rem 1.5rem; }
-
-.mobile .zoom {
-  right: 0.5rem;
-  bottom: max(0.75rem, env(safe-area-inset-bottom));
+.sheet-enter-active {
+  transition: transform 300ms var(--ease-drawer);
 }
-
-/* Transitions */
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-.panel-left-enter-active, .panel-left-leave-active,
-.panel-right-enter-active, .panel-right-leave-active {
-  transition: transform 0.28s var(--ease-out), opacity 0.2s ease;
+.sheet-leave-active {
+  transition: transform 200ms var(--ease-out);
 }
-.panel-left-enter-from, .panel-left-leave-to { transform: translateX(-1rem) scale(0.98); opacity: 0; }
-.panel-right-enter-from, .panel-right-leave-to { transform: translateX(1rem) scale(0.98); opacity: 0; }
-
-.sheet-enter-active, .sheet-leave-active { transition: transform 0.36s var(--ease-out); }
-.sheet-enter-from, .sheet-leave-to { transform: translateY(100%); }
+.sheet-enter-from,
+.sheet-leave-to {
+  transform: translateY(100%);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .panel-left-enter-from, .panel-left-leave-to,
-  .panel-right-enter-from, .panel-right-leave-to,
-  .sheet-enter-from, .sheet-leave-to { transform: none; opacity: 0; }
+  .panel-left-enter-from,
+  .panel-left-leave-to,
+  .panel-right-enter-from,
+  .panel-right-leave-to,
+  .sheet-enter-from,
+  .sheet-leave-to {
+    transform: none;
+    opacity: 0;
+  }
 }
 </style>

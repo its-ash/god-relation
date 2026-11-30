@@ -1,17 +1,20 @@
 <script setup lang="ts">
+import { Maximize2, Minus, Plus } from '@lucide/vue'
+
 defineEmits<{ 'zoom-in': []; 'zoom-out': []; 'fit': [] }>()
 </script>
 
 <template>
-  <div class="zoom-controls surface" role="group" aria-label="Zoom">
-    <button aria-label="Zoom in" @click="$emit('zoom-in')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>
+  <div class="zoom-controls surface" role="group" aria-label="Canvas zoom controls">
+    <button type="button" aria-label="Zoom in (+)" title="Zoom in (+)" @click="$emit('zoom-in')">
+      <Plus :size="16" :stroke-width="2" aria-hidden="true" />
     </button>
-    <button aria-label="Zoom out" @click="$emit('zoom-out')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14" /></svg>
+    <button type="button" aria-label="Zoom out (-)" title="Zoom out (-)" @click="$emit('zoom-out')">
+      <Minus :size="16" :stroke-width="2" aria-hidden="true" />
     </button>
-    <button aria-label="Fit whole graph" @click="$emit('fit')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" /></svg>
+    <span class="divider" aria-hidden="true" />
+    <button type="button" aria-label="Fit entire graph (0)" title="Fit entire graph (0)" @click="$emit('fit')">
+      <Maximize2 :size="15" :stroke-width="2" aria-hidden="true" />
     </button>
   </div>
 </template>
@@ -20,28 +23,46 @@ defineEmits<{ 'zoom-in': []; 'zoom-out': []; 'fit': [] }>()
 .zoom-controls {
   display: flex;
   flex-direction: column;
-  border-radius: 999px;
-  overflow: hidden;
+  gap: 0.25rem;
   padding: 0.25rem;
+  border-radius: var(--radius-md);
 }
 
 button {
-  width: 2.5rem;
-  height: 2.5rem;
-  border: none;
-  border-radius: 999px;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text-muted);
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  transition: color 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
 }
 
-button:active { transform: scale(0.92); }
-button svg { width: 1rem; height: 1rem; }
+button:active {
+  transform: scale(0.94);
+}
+
+.divider {
+  height: 1px;
+  margin: 0.125rem 0.25rem;
+  background: var(--border-subtle);
+}
 
 @media (hover: hover) and (pointer: fine) {
-  button:hover { color: var(--accent); background: var(--bg-hover); }
+  button:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+    border-color: var(--border-subtle);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }
 </style>
